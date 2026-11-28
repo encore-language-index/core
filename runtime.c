@@ -1310,6 +1310,29 @@ encore_str encore_codec_format_f32(float value) {
     if (len < 0 || (size_t)len >= sizeof(buffer)) return encore_empty_str();
     return encore_str_from_buffer(buffer, (size_t)len);
 }
+#else
+__attribute__((import_module("encore_web"), import_name("parse_float")))
+extern double encore_browser_parse_float(const char *text, size_t length);
+__attribute__((import_module("encore_web"), import_name("format_float")))
+extern size_t encore_browser_format_float(double value, uint32_t precision, char *buffer);
+
+static encore_str browser_float_text(double value, uint32_t precision) {
+    char buffer[32];
+    size_t length = encore_browser_format_float(value, precision, buffer);
+    return encore_str_from_buffer(buffer, length);
+}
+
+double encore_codec_parse_f64(encore_str source) {
+    return encore_browser_parse_float(encore_str_data(source), encore_str_size(source));
+}
+
+float encore_codec_parse_f32(encore_str source) {
+    return (float)encore_codec_parse_f64(source);
+}
+
+encore_str encore_codec_format_f64(double value) { return browser_float_text(value, 17); }
+encore_str encore_codec_format_f32(float value) { return browser_float_text(value, 9); }
+encore_str encore_fmt_f64(double value) { return encore_codec_format_f64(value); }
 #endif
 #include "runtime_codec.h"
 
