@@ -16,7 +16,7 @@ struct encore_static_cell {
     encore_static_thread *owner;
 #ifdef _WIN32
     CONDITION_VARIABLE ready;
-#else
+#elif !defined(ENCORE_BROWSER)
     pthread_cond_t ready;
 #endif
 };
@@ -28,6 +28,9 @@ static _Thread_local encore_static_thread encore_static_current_thread;
 static SRWLOCK encore_static_lock = SRWLOCK_INIT;
 static void encore_static_lock_enter(void) { AcquireSRWLockExclusive(&encore_static_lock); }
 static void encore_static_lock_leave(void) { ReleaseSRWLockExclusive(&encore_static_lock); }
+#elif defined(ENCORE_BROWSER)
+static void encore_static_lock_enter(void) {}
+static void encore_static_lock_leave(void) {}
 #else
 static pthread_mutex_t encore_static_lock = PTHREAD_MUTEX_INITIALIZER;
 static void encore_static_lock_enter(void) { if (pthread_mutex_lock(&encore_static_lock)) abort(); }
@@ -35,9 +38,13 @@ static void encore_static_lock_leave(void) { if (pthread_mutex_unlock(&encore_st
 #endif
 
 static void encore_static_fail(const char *message) {
+#ifdef ENCORE_BROWSER
+    encore_browser_panic(message);
+#else
     fprintf(stderr, "panic: %s\n", message);
     fflush(stderr);
     exit(1);
+#endif
 }
 
 void *encore_static_cell_get(encore_str key) {
@@ -50,7 +57,7 @@ void *encore_static_cell_get(encore_str key) {
         if (cell == NULL) encore_static_fail("cannot allocate static cell");
 #ifdef _WIN32
         InitializeConditionVariable(&cell->ready);
-#else
+#elif !defined(ENCORE_BROWSER)
         if (pthread_cond_init(&cell->ready, NULL)) encore_static_fail("cannot initialize static cell");
 #endif
         cell->next_created = encore_static_created; encore_static_created = cell;
@@ -78,6 +85,8 @@ bool encore_static_begin(void *raw) {
 #ifdef _WIN32
         if (!SleepConditionVariableSRW(&cell->ready, &encore_static_lock, INFINITE, 0))
             encore_static_fail("cannot wait for static initialization");
+#elif defined(ENCORE_BROWSER)
+        encore_static_fail("cyclic static initialization");
 #else
         if (pthread_cond_wait(&cell->ready, &encore_static_lock))
             encore_static_fail("cannot wait for static initialization");
@@ -103,7 +112,7 @@ void encore_static_publish_owned(void *raw, size_t value, uintptr_t drop_address
     cell->state = 2;
 #ifdef _WIN32
     WakeAllConditionVariable(&cell->ready);
-#else
+#elif !defined(ENCORE_BROWSER)
     if (pthread_cond_broadcast(&cell->ready)) encore_static_fail("cannot publish static value");
 #endif
     encore_static_lock_leave();
@@ -136,7 +145,7 @@ void encore_static_shutdown(void) {
         if (cell->drop) cell->drop(cell->value);
     while (created) {
         encore_static_cell *next = created->next_created;
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(ENCORE_BROWSER)
         if (pthread_cond_destroy(&created->ready)) abort();
 #endif
         free(created); created = next;

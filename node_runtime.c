@@ -16,8 +16,10 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdatomic.h>
+#ifndef ENCORE_BROWSER
 #include <stdlib.h>
 #include <stdio.h>
+#endif
 
 enum {
     ENCORE_NODE_PREFIX_BYTES = 128,
@@ -175,8 +177,12 @@ void encore_generator_enter(uintptr_t payload) {
     if (item == NULL || item->owner != &g_encore_generator_thread ||
         item->status == 1 || item->status == 2 || item->running) {
         encore_node_graph_unlock();
+#ifdef ENCORE_BROWSER
+        encore_browser_panic("panic: generator already executing or closing");
+#else
         fputs("panic: generator already executing, closing, or used on another thread\n", stderr);
         exit(1);
+#endif
     }
     item->running = true;
     encore_node_graph_unlock();
@@ -597,7 +603,7 @@ static void encore_node_detach_finalizer_edge(encore_node_header *target,
 }
 
 static size_t encore_node_index_hash(encore_node_header *header) {
-    uintptr_t bits = (uintptr_t)header;
+    uint64_t bits = (uintptr_t)header;
     bits ^= bits >> 33;
     bits *= UINT64_C(0xff51afd7ed558ccd);
     bits ^= bits >> 33;

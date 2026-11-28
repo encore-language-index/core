@@ -14,8 +14,13 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdatomic.h>
-#include <inttypes.h>
 #include <limits.h>
+#ifdef ENCORE_BROWSER
+#include "runtime_browser.h"
+static _Noreturn void encore_browser_panic(const char *message);
+static size_t encore_browser_digits(char *digits, uint64_t value);
+#else
+#include <inttypes.h>
 #include <stdarg.h>
 #include <errno.h>
 #include <stdio.h>
@@ -98,6 +103,7 @@ extern char **environ;
 extern char **environ;
 #endif
 #endif
+#endif
 typedef union encore_heap_block encore_heap_block;
 union encore_heap_block {
     struct {
@@ -142,13 +148,21 @@ void *__ehir_hrealloc(void *ptr, size_t bytes) {
  * counts wrap into a smaller byte allocation or publish a NULL buffer. */
 void *__ehir_hrealloc_array(void *pointer, size_t count, size_t element_size) {
     if (element_size != 0 && count > (SIZE_MAX - sizeof(encore_heap_block)) / element_size) {
+#ifdef ENCORE_BROWSER
+        encore_browser_panic("panic: Vec capacity overflow");
+#else
         fputs("panic: Vec capacity overflow\n", stderr);
         exit(EXIT_FAILURE);
+#endif
     }
     void *next = __ehir_hrealloc(pointer, count * element_size);
     if (next == NULL) {
+#ifdef ENCORE_BROWSER
+        encore_browser_panic("panic: Vec allocation failed");
+#else
         fputs("panic: Vec allocation failed\n", stderr);
         exit(EXIT_FAILURE);
+#endif
     }
     return next;
 }
@@ -514,7 +528,11 @@ void encore_text_builder_append_usize(void *raw_builder, size_t value) {
     encore_text_builder *builder = raw_builder;
     if (builder == NULL || encore_text_builder_suppressed) return;
     char digits[3 * sizeof(size_t) + 1];
+#ifdef ENCORE_BROWSER
+    int written = (int)encore_browser_digits(digits, value);
+#else
     int written = snprintf(digits, sizeof(digits), "%zu", value);
+#endif
     if (written <= 0) return;
     size_t len = (size_t)written;
     if (!encore_text_builder_reserve(builder, len)) {
@@ -656,6 +674,7 @@ encore_str encore_str_from_codepoint(size_t value) {
     return encore_from_owned_buffer(buffer, encoded);
 }
 
+#ifndef ENCORE_BROWSER
 encore_str encore_llvm_float_literal(encore_str value, size_t is_f32) {
     size_t len = encore_str_size(value);
     char *input = malloc(len + 1);
@@ -675,6 +694,8 @@ encore_str encore_llvm_float_literal(encore_str value, size_t is_f32) {
     }
     return encore_from_owned_buffer(buffer, (size_t)written);
 }
+
+#endif
 
 encore_str encore_unescape_string_literal(encore_str value) {
     const unsigned char *input = (const unsigned char *)encore_str_data(value);
@@ -825,6 +846,7 @@ void encore_str_drop(encore_str value) {
     if (atomic_fetch_sub_explicit(&value.object->ref_count, 1, memory_order_acq_rel) == 1) free(value.object);
 }
 
+#ifndef ENCORE_BROWSER
 static encore_str encore_format(const char *fmt, ...) {
     va_list args;
     va_start(args, fmt);
@@ -849,6 +871,8 @@ static encore_str encore_format(const char *fmt, ...) {
 
     return encore_from_owned_buffer(buffer, (size_t)written);
 }
+
+#endif
 
 bool encore_str_eq(encore_str lhs, encore_str rhs) {
     size_t lhs_len = encore_str_size(lhs);
@@ -1183,13 +1207,27 @@ encore_str encore_symbol_sanitize(encore_str value) {
 }
 
 encore_str encore_fmt_u64(uint64_t value) {
+#ifdef ENCORE_BROWSER
+    char digits[20];
+    size_t length = encore_browser_digits(digits, value);
+    return encore_str_from_buffer(digits, length);
+#else
     return encore_format("%" PRIu64, value);
+#endif
 }
 
 encore_str encore_fmt_i64(int64_t value) {
+#ifdef ENCORE_BROWSER
+    if (value >= 0) return encore_fmt_u64((uint64_t)value);
+    char digits[21] = {'-'};
+    size_t length = encore_browser_digits(digits + 1, 0 - (uint64_t)value);
+    return encore_str_from_buffer(digits, length + 1);
+#else
     return encore_format("%" PRId64, value);
+#endif
 }
 
+#ifndef ENCORE_BROWSER
 encore_str encore_fmt_f64(double value) {
     return encore_format("%.17g", value);
 }
@@ -1272,6 +1310,7 @@ encore_str encore_codec_format_f32(float value) {
     if (len < 0 || (size_t)len >= sizeof(buffer)) return encore_empty_str();
     return encore_str_from_buffer(buffer, (size_t)len);
 }
+#endif
 #include "runtime_codec.h"
 
 uint64_t encore_codec_f64_bits(double value) { uint64_t bits; memcpy(&bits, &value, 8); return bits; }
@@ -1315,3 +1354,7 @@ bool encore_codec_text_builder_ok(void *raw) {
     encore_text_builder *builder = raw;
     return builder != NULL && !builder->failed;
 }
+
+#ifdef ENCORE_BROWSER
+#include "runtime_browser.c"
+#endif
