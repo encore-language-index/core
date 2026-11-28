@@ -59,9 +59,6 @@ static void encore_ensure_main_stack_capacity(void) {
 #ifdef __APPLE__
 #include <crt_externs.h>
 #include <mach-o/dyld.h>
-#include <CoreFoundation/CoreFoundation.h>
-#include <Security/Security.h>
-#include <Security/SecureTransport.h>
 #include <sys/sysctl.h>
 #endif
 #ifdef _WIN32
@@ -76,9 +73,6 @@ static void encore_ensure_main_stack_capacity(void) {
 #include <schannel.h>
 #include <wincrypt.h>
 #ifdef _MSC_VER
-#pragma comment(lib, "Ws2_32.lib")
-#pragma comment(lib, "Secur32.lib")
-#pragma comment(lib, "Crypt32.lib")
 #pragma comment(linker, "/STACK:8388608")
 #endif
 #else
@@ -96,8 +90,6 @@ static void encore_ensure_main_stack_capacity(void) {
 #include <poll.h>
 #include <sys/socket.h>
 #if defined(__linux__) && !defined(__ANDROID__)
-#include <openssl/err.h>
-#include <openssl/ssl.h>
 extern char **environ;
 #elif !defined(__APPLE__)
 extern char **environ;

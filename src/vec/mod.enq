@@ -2,6 +2,7 @@
 
 import core::fmt::Debug
 import core::iter::{IntoIterator, Iterator}
+import core::ops::Eq
 import core::option::Option
 import core::panic::panic
 
@@ -90,30 +91,6 @@ fn __vec_load_retained[T](ptr: T*, index: usize) -> T {
 }
 
 #attr(safe)
-fn __vec_store[T](ptr: T*, index: usize, value: T) -> bool {
-    unsafe {
-        unsafe ehir {
-            elem_ptr: T * = gep ptr: T *, index: usize
-            store value: T, elem_ptr: T *
-        }
-        ret true
-    }
-}
-
-#attr(safe)
-fn __vec_replace[T](ptr: T*, index: usize, value: T) -> bool {
-    unsafe {
-        unsafe ehir {
-            elem_ptr: T * = gep ptr: T *, index: usize
-            old: T = load elem_ptr: T *
-            drop old: T
-            store value: T, elem_ptr: T *
-        }
-        ret true
-    }
-}
-
-#attr(safe)
 fn __vec_drop_at[T](ptr: T*, index: usize) -> bool {
     unsafe {
         unsafe ehir {
@@ -171,6 +148,87 @@ fn __vec_set_len[T](vec: mut Vec[T], new_len: usize) ->() {
     ret()
 }
 
+impl[T] for VecStorage[T] {
+    /// Appends into existing capacity while the owning Vec keeps storage alive.
+    #attr(borrowed_self)
+    #attr(safe)
+    pub fn try_append(self: Self<H>, value: T) -> bool {
+        let index = self.len
+        if index >= self.cap {
+            ret false
+        }
+        let ptr = self.ptr
+        let length = index + 1_usize
+        unsafe {
+            unsafe ehir {
+                elem_ptr: T * = gep ptr: T *, index: usize
+                addedge self, value
+                store value: T, elem_ptr: T *
+                setfield self > 1, length
+            }
+        }
+        ret true
+    }
+
+    /// Replaces an initialized slot while the owning Vec keeps storage alive.
+    #attr(borrowed_self)
+    #attr(safe)
+    pub fn replace(self: Self<H>, index: usize, value: T) ->() {
+        if index >= self.len {
+            ret()
+        }
+        let ptr = self.ptr
+        unsafe {
+            unsafe ehir {
+                elem_ptr: T * = gep ptr: T *, index: usize
+                old: T = load elem_ptr: T *
+                removeedge self, old
+                addedge self, value
+                store value: T, elem_ptr: T *
+                drop old: T
+            }
+        }
+        ret()
+    }
+
+    /// Copies initialized elements into spare capacity. The source may share
+    /// this storage, so capture its length and pointer before writing.
+    #attr(borrowed_self)
+    #attr(safe)
+    pub fn append_from(self: Self<H>, other: Vec[T]) ->() {
+        let count = other.storage.len
+        let start = self.len
+        if count == 0_usize || count > self.cap - start {
+            ret()
+        }
+
+        let source_ptr = other.storage.ptr
+        let destination_ptr = self.ptr
+        let mut index = 0_usize
+        while index < count {
+            let source_index = index
+            let offset = start + source_index
+            unsafe {
+                unsafe ehir {
+                    source_item: T * = gep source_ptr: T *, source_index: usize
+                    value: T = load source_item: T *
+                    destination_item: T * = gep destination_ptr: T *, offset: usize
+                    addedge self, value
+                    store value: T, destination_item: T *
+                }
+            }
+            index = index + 1_usize
+        }
+        let length = start + count
+        unsafe {
+            unsafe ehir {
+                setfield self > 1, length
+            }
+        }
+        ret()
+    }
+}
+
 impl[T] for Vec[T] {
     /// Creates an empty vector without preallocated capacity.
     pub fn new() -> Vec[T] {
@@ -195,6 +253,28 @@ impl[T] for Vec[T] {
                 }
             }
         }
+    }
+
+    /// Creates a vector of `count` copies of `value` with capacity reserved up front.
+    #attr(safe)
+    pub fn filled(count: usize, value: T) -> Vec[T] {
+        let mut out = Vec[T]::with_capacity(count)
+        let storage = out.storage
+        let ptr = storage.ptr
+        let mut index = 0_usize
+        while index < count {
+            let offset = index
+            unsafe {
+                unsafe ehir {
+                    elem_ptr: T * = gep ptr: T *, offset: usize
+                    addedge storage, value
+                    store value: T, elem_ptr: T *
+                }
+            }
+            index = index + 1_usize
+        }
+        __vec_set_len[T](out, count)
+        ret out
     }
 
     /// Creates a vector containing exactly `value`.
@@ -282,15 +362,10 @@ impl[T] for Vec[T] {
     #attr(borrowed_self)
     #attr(safe)
     pub fn push(self: mut Vec[T], value: T) ->() {
-        self.reserve(1_usize)
-        let storage = self.storage
-        unsafe {
-            unsafe ehir {
-                addedge storage, value
-            }
-            __vec_store[T](self.storage.ptr, self.storage.len, value)
+        if !self.storage.try_append(value) {
+            self.reserve(1_usize)
+            self.storage.try_append(value)
         }
-        __vec_set_len[T](self, self.storage.len + 1_usize)
         ret()
     }
 
@@ -298,20 +373,7 @@ impl[T] for Vec[T] {
     #attr(borrowed_self)
     #attr(safe)
     pub fn set(self: mut Vec[T], index: usize, value: T) ->() {
-        if index >= self.storage.len {
-            ret()
-        }
-        self.reserve(0_usize)
-
-        let storage = self.storage
-        unsafe {
-            let old = __vec_load[T](self.storage.ptr, index)
-            unsafe ehir {
-                removeedge storage, old
-                addedge storage, value
-            }
-            __vec_replace[T](self.storage.ptr, index, value)
-        }
+        self.storage.replace(index, value)
         ret()
     }
 
@@ -326,6 +388,19 @@ impl[T] for Vec[T] {
         unsafe {
             let value = __vec_load_frozen[T](self.storage.ptr, index)
             ret Option[T]::Some(value)
+        }
+    }
+
+    /// Returns the element at `index`, or `fallback` when it is out of bounds.
+    #attr(borrowed_self)
+    #attr(safe)
+    pub fn get_or(self: Vec[T], index: usize, fallback: T) -> T {
+        if index >= self.storage.len {
+            ret fallback
+        }
+        unsafe {
+            let value = __vec_load_frozen[T](self.storage.ptr, index)
+            ret value
         }
     }
 
@@ -421,14 +496,7 @@ impl[T] for Vec[T] {
     #attr(safe)
     pub fn extend(self: mut Vec[T], other: Vec[T]) ->() {
         self.reserve(other.storage.len)
-        let mut index = 0_usize
-        while index < other.storage.len {
-            let value = unsafe {
-                __vec_load_retained[T](other.storage.ptr, index)
-            }
-            self.push(value)
-            index = index + 1_usize
-        }
+        self.storage.append_from(other)
         ret()
     }
 
@@ -449,6 +517,55 @@ impl[T] for Vec[T] {
     /// Converts this vector into its iterator representation.
     pub fn into_iter(self: Vec[T]) -> VecIter[T] {
         ret self.iter()
+    }
+}
+
+impl for Vec[u8] {
+    /// Fills every `stride`th byte in `start..end`, clipped to this vector.
+    /// A zero stride leaves the vector untouched.
+    #attr(borrowed_self)
+    #attr(safe)
+    pub fn fill_strided(self: mut Vec[u8], start: usize, end: usize, stride: usize, value: u8) ->() {
+        let length = self.storage.len
+        let stop = if end < length { end } else { length }
+        if stride == 0_usize || start >= stop {
+            ret()
+        }
+
+        let count = (stop - start - 1_usize) / stride + 1_usize
+        let ptr = self.storage.ptr
+        let mut offset = 0_usize
+        while offset < count {
+            let index = start + offset * stride
+            unsafe {
+                unsafe ehir {
+                    elem_ptr: u8 * = gep ptr: u8 *, index: usize
+                    store value: u8, elem_ptr: u8 *
+                }
+            }
+            offset += 1_usize
+        }
+        ret()
+    }
+}
+
+impl[T: Eq] for Vec[T] {
+    /// Counts the elements equal to `value`.
+    #attr(borrowed_self)
+    #attr(safe)
+    pub fn count(self: Vec[T], value: T) -> usize {
+        let mut total = 0_usize
+        let mut index = 0_usize
+        while index < self.storage.len {
+            unsafe {
+                let current = __vec_load_frozen[T](self.storage.ptr, index)
+                if current == value {
+                    total += 1_usize
+                }
+            }
+            index += 1_usize
+        }
+        ret total
     }
 }
 
@@ -575,4 +692,47 @@ fn vec_contract() -> bool {
     && vec.len() == 3_usize
     && !vec.is_empty()
     && vec.capacity() >= 3_usize
+}
+
+#attr(test)
+fn vec_owning_mutation_contract() -> bool {
+    let mut items = Vec[Vec[str]]::with_capacity(1_usize)
+    items.push(Vec[str]::singleton("first" + "-value"))
+    let mut alias = items
+    alias.push(Vec[str]::singleton("second" + "-value"))
+
+    match items.get(0_usize) {
+        Some(first) => {
+            alias.set(0_usize, first)
+        }
+        None => {
+            ret false
+        }
+    }
+    items.set(0_usize, Vec[str]::singleton("replacement" + "-value"))
+    items.set(2_usize, Vec[str]::singleton("ignored" + "-value"))
+
+    let first = items.get(0_usize).unwrap_or(Vec[str]::new())
+    let second = alias.get(1_usize).unwrap_or(Vec[str]::new())
+    ret items.len() == 2_usize
+    && first.get(0_usize).unwrap_or("") == "replacement-value"
+    && second.get(0_usize).unwrap_or("") == "second-value"
+}
+
+#attr(test)
+fn vec_extend_shared_storage_contract() -> bool {
+    let mut items = Vec[Vec[str]]::with_capacity(2_usize)
+    items.push(Vec[str]::singleton("first" + "-value"))
+    items.push(Vec[str]::singleton("second" + "-value"))
+    let alias = items
+    items.extend(alias)
+    if items.len() != 4_usize || alias.len() != 4_usize {
+        ret false
+    }
+
+    items.set(0_usize, Vec[str]::singleton("changed" + "-value"))
+    let original_first = items.get(2_usize).unwrap_or(Vec[str]::new())
+    let original_second = items.get(3_usize).unwrap_or(Vec[str]::new())
+    ret original_first.get(0_usize).unwrap_or("") == "first-value"
+    && original_second.get(0_usize).unwrap_or("") == "second-value"
 }
