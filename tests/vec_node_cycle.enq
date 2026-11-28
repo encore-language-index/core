@@ -32,10 +32,20 @@ fn preserves_external_survivor() -> bool {
     ret survivor.children.len() == 0_usize
 }
 
+fn get_from_filled_vector() -> Node<H> {
+    let item = Node<H>{Vec[Node<H>]::new()}
+    let other = Node<H>{Vec[Node<H>]::singleton(item)}
+    let mut items = Vec[Node<H>]::filled(3_usize, item)
+    let selected = items.get_or(1_usize, other)
+    items.clear()
+    ret selected
+}
+
 fn main() -> u32 {
     let before = unsafe { encore_node_debug_live_count() }
     make_cycle()
     if !preserves_external_survivor() { ret 2_u32 }
+    if get_from_filled_vector().children.len() != 0_usize { ret 3_u32 }
     let after = unsafe { encore_node_debug_live_count() }
     ret if before == after { 0_u32 } else { 1_u32 }
 }

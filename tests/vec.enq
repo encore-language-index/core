@@ -6,6 +6,28 @@ struct Bucket {
     items: Vec[u32]
 }
 
+fn strided_byte_fill_contract() -> bool {
+    let mut values = Vec[u8]::filled(7_usize, 0_u8)
+    let alias = values
+    values.fill_strided(1_usize, 6_usize, 2_usize, 8_u8)
+    if !(alias.get_or(1_usize, 0_u8) == 8_u8 && alias.get_or(3_usize, 0_u8) == 8_u8 &&
+        alias.get_or(5_usize, 0_u8) == 8_u8 && alias.count(8_u8) == 3_usize) {
+        ret false
+    }
+
+    let maximum = 0_usize - 1_usize
+    values.fill_strided(4_usize, maximum, 2_usize, 3_u8)
+    values.fill_strided(1_usize, maximum, maximum, 7_u8)
+    values.fill_strided(0_usize, maximum, 0_usize, 1_u8)
+    values.fill_strided(4_usize, 2_usize, 1_usize, 1_u8)
+    values.fill_strided(7_usize, maximum, 1_usize, 1_u8)
+    let mut empty = Vec[u8]::new()
+    empty.fill_strided(0_usize, maximum, 1_usize, 1_u8)
+    ret empty.is_empty() && alias.len() == 7_usize && alias.get_or(1_usize, 0_u8) == 7_u8 &&
+    alias.get_or(4_usize, 0_u8) == 3_u8 && alias.get_or(6_usize, 0_u8) == 3_u8 &&
+    alias.count(7_u8) == 1_usize && alias.count(3_u8) == 2_usize && alias.count(1_u8) == 0_usize
+}
+
 fn main() -> u32 {
     let mut v = Vec[u32]::new()
     if !assert(v.len() == 0_usize) {
@@ -120,6 +142,26 @@ fn main() -> u32 {
 
     let bucket = Bucket{v}
     if !assert(bucket.items.len() == 0_usize) {
+        ret 1_u32
+    }
+
+    let mut filled = Vec[u8]::filled(3_usize, 42_u8)
+    filled.set(1_usize, 7_u8)
+    if !assert(filled.len() == 3_usize && filled.get_or(0_usize, 0_u8) == 42_u8 &&
+        filled.get_or(1_usize, 0_u8) == 7_u8 && filled.get_or(2_usize, 0_u8) == 42_u8 &&
+        filled.get_or(3_usize, 99_u8) == 99_u8 && filled.count(42_u8) == 2_usize) {
+        ret 1_u32
+    }
+    let empty = Vec[u8]::filled(0_usize, 42_u8)
+    if !assert(empty.is_empty() && empty.count(42_u8) == 0_usize) {
+        ret 1_u32
+    }
+    let words = Vec[str]::filled(3_usize, "encore")
+    if !assert(words.count("encore") == 3_usize && words.count("other") == 0_usize) {
+        ret 1_u32
+    }
+
+    if !assert(strided_byte_fill_contract()) {
         ret 1_u32
     }
 
